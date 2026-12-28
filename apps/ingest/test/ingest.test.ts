@@ -164,10 +164,10 @@ describe("POST /e never stores the artist's paths, names or messages", () => {
     expectNothingPrivate();
   });
 
-  it("counts an old client's team insert without its action, and keeps every other field", async () => {
+  it("counts a team insert without its action, and keeps every other field", async () => {
     const app = { ...ae, appVersion: "0.13.0", hostApp: "ae" };
     for (const tool of ["insert:panel:team:footage", "insert:mcp:team"]) {
-      const res = await post("tool_used", app, { pane: "vault", tool, action: "Acme:abc1234" });
+      const res = await post("tool_used", app, { pane: "vault", tool, action: "Acme" });
       expect(res.status).toBe(204);
     }
     const kept = { event: "tool_used", brand: "altar", installId: UUID, appVersion: "0.13.0", hostApp: "ae", pane: "vault" };
