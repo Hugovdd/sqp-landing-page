@@ -96,3 +96,78 @@ describe("POST /e hostApp", () => {
     expect(rows("SELECT * FROM usage_events")).toEqual([]);
   });
 });
+
+// Synthetic paths and names in every place a client could put them.
+describe("POST /e never stores the artist's paths, names or messages", () => {
+  const PRIVATE = [
+    "Jane", "José", "Clients", "Acme", "Launch", "Rushes", "script final", "Secret",
+    "Größe", "東京", "Presets", "Volumes", "Users", "invalid result", "Pseudo",
+  ];
+  const MAC = "/Users/Jane Doe/Library/Application Support/Adobe/CEP/extensions/com.sidequestplugins.altar.cep/assets";
+  const WIN = "C:\\Users\\José Ñ\\AppData\\Roaming\\Adobe\\CEP\\extensions\\com.sidequestplugins.altar.cep\\assets";
+  const TABLES = ["installs", "daily_active", "usage_events", "errors", "counters"];
+
+  function expectNothingPrivate() {
+    const stored = JSON.stringify(TABLES.map((t) => rows(`SELECT * FROM ${t}`)));
+    for (const text of PRIVATE) expect(stored).not.toContain(text);
+  }
+
+  const messages = [
+    "ENOENT: no such file or directory, open '/Users/Jane Doe/Clients/Acme Launch/script final.srt'",
+    "Cannot read /Volumes/Rushes 東京/Acme Launch/Größe.aep",
+    "Cannot read C:\\Users\\José Ñ\\Clients\\Acme Launch\\Secret Trailer.mov",
+    'After Effects returned an invalid result: {"layer":"Acme Launch\\nSecret 東京"}',
+    `Acme\n    at Secret (${MAC}/Acme-Bh5kVfpk.js:1:2)\n    at C:\\Clients\\Launch-Bh5kVfpk.js:3:4`,
+  ];
+
+  it.each(messages)("error message %#", async (message) => {
+    for (const [dir, sep] of [[MAC, "/"], [WIN, "\\"]]) {
+      const stack =
+        `Error: ${message}\n    at SecretFn (${dir}${sep}App-Bh5kVfpk.cjs:12:34)\n    at run (/Volumes/Rushes/Acme-Bh5kVfpk.js:5:6)` +
+        `\nCaused by: Error: ${message}\n    at ${dir}${sep}Main-Cw-_v0Ll.cjs:7:8`;
+      await post("error", { ...ae, appVersion: "0.13.0" }, { category: "unhandled", name: "Error", message, stack, action: "unhandledrejection" });
+    }
+    expectNothingPrivate();
+    const stored = rows("SELECT category, name, stack, action, appVersion FROM errors");
+    expect(stored).toHaveLength(2);
+    for (const row of stored) {
+      expect(row).toEqual({
+        category: "unhandled", name: "Error", action: "unhandledrejection", appVersion: "0.13.0",
+        stack: "at App-Bh5kVfpk.cjs:12:34\nat Main-Cw-_v0Ll.cjs:7:8",
+      });
+    }
+  });
+
+  it("a thrown string or object, and private text in every other error field", async () => {
+    await post("error", ae, { category: "unhandled", name: "Error", message: "/Volumes/Rushes/Acme Launch.aep" });
+    await post("error", ae, {
+      category: "unhandled", name: "Acme Launch", code: "SECRET_ACME", message: "", stack: "at Acme Launch-Bh5kVfpk.js:1:2",
+      action: "/Users/Jane", cause: { message: "Acme Launch" }, path: "/Users/Jane",
+    });
+    expect(rows("SELECT name, message, stack FROM errors")).toEqual([
+      { name: "Error", message: "no code or stack", stack: null },
+      { name: "Error", message: "no code or stack", stack: null },
+    ]);
+    expectNothingPrivate();
+  });
+
+  it("preset, script and effect runs keep only their kind", async () => {
+    for (const tool of ["catalog:preset:/Volumes/Acme/東京 Größe.ffx", "catalog:preset:C:\\Presets\\Acme Launch.ffx", "catalog:script:/Clients/Acme.jsx", "catalog:effect:Pseudo/Acme Launch"]) {
+      await post("tool_used", ae, { pane: "forge", tool, action: "preset", presetPath: "/Users/Jane/Acme.ffx" });
+    }
+    expect(rows("SELECT pane, tool, action FROM usage_events")).toEqual([
+      { pane: "forge", tool: "catalog:preset", action: "preset" },
+      { pane: "forge", tool: "catalog:preset", action: "preset" },
+      { pane: "forge", tool: "catalog:script", action: "preset" },
+      { pane: "forge", tool: "catalog:effect", action: "preset" },
+    ]);
+    expectNothingPrivate();
+  });
+
+  it("stores the next release's cleaned error", async () => {
+    await post("error", ae, { category: "unhandled", name: "TypeError", code: "TIMEOUT", message: "", stack: "at App-Bh5kVfpk.cjs:12:34", action: "window.onerror" });
+    expect(rows("SELECT name, message, stack FROM errors")).toEqual([
+      { name: "TypeError", message: "TIMEOUT App-Bh5kVfpk.cjs:12:34", stack: "at App-Bh5kVfpk.cjs:12:34" },
+    ]);
+  });
+});

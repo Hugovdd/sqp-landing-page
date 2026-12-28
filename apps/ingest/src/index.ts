@@ -3,7 +3,12 @@
 // ignore the response. All DB writes happen in ctx.waitUntil() so client-visible
 // latency is negligible. Storage is D1 only (ADR-0001).
 
-import { parseEnvelope, scrubError, type ParsedEnvelope } from "@sqp/shared";
+import {
+  parseEnvelope,
+  scrubError,
+  scrubTool,
+  type ParsedEnvelope,
+} from "@sqp/shared";
 
 export interface Env {
   DB: D1Database;
@@ -23,7 +28,11 @@ function noContent(): Response {
 }
 
 export default {
-  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(
+    req: Request,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
     const url = new URL(req.url);
 
     if (req.method === "OPTIONS") return noContent(); // CORS preflight
@@ -195,17 +204,19 @@ async function writeEvent(
       ).run();
       return;
 
-    case "tool_used":
+    case "tool_used": {
+      const tool = strOrNull(e.props.tool);
       await insertUsage(
         "tool_used",
         null,
         null,
         null,
         strOrNull(e.props.pane),
-        strOrNull(e.props.tool),
+        tool && scrubTool(tool),
         strOrNull(e.props.action),
       ).run();
       return;
+    }
 
     case "duplication_run": {
       const comps = numOrNull(e.props.compsDuplicated) ?? 0;
@@ -231,6 +242,7 @@ async function writeEvent(
     case "error": {
       const s = scrubError({
         name: strOrNull(e.props.name) ?? undefined,
+        code: strOrNull(e.props.code) ?? undefined,
         message: strOrNull(e.props.message) ?? undefined,
         stack: strOrNull(e.props.stack) ?? undefined,
         action: strOrNull(e.props.action) ?? undefined,
