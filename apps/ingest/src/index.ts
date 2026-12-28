@@ -316,4 +316,5 @@ async function pruneAltarUsage(db: D1Database, cutoff: number): Promise<void> {
       .run();
     if (meta.changes === 0) return;
   }
+  console.warn("Altar usage prune hit its daily limit; the rest continues tomorrow");
 }

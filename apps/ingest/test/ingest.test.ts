@@ -10,6 +10,7 @@ const MIGRATIONS = new URL("../migrations/", import.meta.url);
 const UUID = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
 
 let sqlite: DatabaseSync;
+let deleted: number[] = []; // rows removed per DELETE statement
 
 // Minimal D1 shim: prepare().bind().run() and batch().
 function d1(db: DatabaseSync) {
@@ -19,6 +20,7 @@ function d1(db: DatabaseSync) {
       bind: (...args: unknown[]) => ((stmt.args = args), stmt),
       run: async () => {
         const { changes } = db.prepare(sql).run(...(stmt.args as never[]));
+        if (sql.startsWith("DELETE")) deleted.push(Number(changes));
         return { meta: { changes } };
       },
     };
@@ -258,7 +260,12 @@ describe("daily retention", () => {
     sqlite.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20600)
       INSERT INTO usage_events (receivedAt, brand, event, installId)
       SELECT ${NOW - 100 * DAY_MS} - i, 'altar', 'tool_used', '${UUID}' FROM n`);
+    deleted = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await runCron();
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+    expect(Math.max(...deleted)).toBe(500);
     expect(rows("SELECT count(*) c, min(receivedAt) oldest FROM usage_events")).toEqual([
       { c: 600, oldest: NOW - 100 * DAY_MS - 600 },
     ]);
