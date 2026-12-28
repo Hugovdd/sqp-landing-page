@@ -107,3 +107,8 @@ export function scrubError(e: RawError): StoredError {
 export function scrubTool(tool: string): string {
   return tool.startsWith("catalog:") ? tool.split(":", 2).join(":") : tool;
 }
+
+/** A team insert (`insert:<entry>:team[:<kind>]`) is counted without its action. Every other action is kept. */
+export function scrubToolAction(tool: string, action: string | null) {
+  return /^insert:[^:]+:team(?::|$)/.test(tool) ? null : action;
+}

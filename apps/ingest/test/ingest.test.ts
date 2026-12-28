@@ -164,6 +164,26 @@ describe("POST /e never stores the artist's paths, names or messages", () => {
     expectNothingPrivate();
   });
 
+  it("counts an old client's team insert without its action, and keeps every other field", async () => {
+    const app = { ...ae, appVersion: "0.13.0", hostApp: "ae" };
+    for (const tool of ["insert:panel:team:footage", "insert:mcp:team"]) {
+      const res = await post("tool_used", app, { pane: "vault", tool, action: "Acme:abc1234" });
+      expect(res.status).toBe(204);
+    }
+    const kept = { event: "tool_used", brand: "altar", installId: UUID, appVersion: "0.13.0", hostApp: "ae", pane: "vault" };
+    expect(rows("SELECT event, brand, installId, appVersion, hostApp, pane, tool, action FROM usage_events")).toEqual([
+      { ...kept, tool: "insert:panel:team:footage", action: null },
+      { ...kept, tool: "insert:mcp:team", action: null },
+    ]);
+    expectNothingPrivate();
+  });
+
+  it("keeps the action of every other tool", async () => {
+    const tools = ["insert:mcp:catalog:preset", "insert:panel:catalog:team", "team-brand"];
+    for (const tool of tools) await post("tool_used", ae, { pane: "vault", tool, action: "wipe-01" });
+    expect(rows("SELECT tool, action FROM usage_events")).toEqual(tools.map((tool) => ({ tool, action: "wipe-01" })));
+  });
+
   it("stores the next release's cleaned error", async () => {
     await post("error", ae, { category: "unhandled", name: "TypeError", code: "TIMEOUT", message: "", stack: "at App-Bh5kVfpk.cjs:12:34", action: "window.onerror" });
     expect(rows("SELECT name, message, stack FROM errors")).toEqual([

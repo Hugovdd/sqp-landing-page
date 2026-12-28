@@ -7,6 +7,7 @@ import {
   parseEnvelope,
   scrubError,
   scrubTool,
+  scrubToolAction,
   type ParsedEnvelope,
 } from "@sqp/shared";
 
@@ -213,7 +214,7 @@ async function writeEvent(
         null,
         strOrNull(e.props.pane),
         tool && scrubTool(tool),
-        strOrNull(e.props.action),
+        scrubToolAction(tool ?? "", strOrNull(e.props.action)),
       ).run();
       return;
     }
