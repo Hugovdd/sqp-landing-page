@@ -31,7 +31,7 @@ CREATE INDEX IF NOT EXISTS idx_daily_active_day ON daily_active (day);
 CREATE INDEX IF NOT EXISTS idx_daily_active_brand_day ON daily_active (brand, day);
 
 -- High-volume additive events (fetch + duplication_run + captured-unknown).
--- Append-only; pruned ~18 months. event-specific columns are NULL when N/A.
+-- Append-only; pruned ~18 months (Altar: 90 days). event-specific columns are NULL when N/A.
 CREATE TABLE IF NOT EXISTS usage_events (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   receivedAt       INTEGER NOT NULL,
