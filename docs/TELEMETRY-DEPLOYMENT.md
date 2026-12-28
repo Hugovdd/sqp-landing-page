@@ -75,7 +75,8 @@ landing hygiene (custom-domain-only, no duplicate URLs).
 ## Retention
 
 `apps/ingest` runs a daily cron (`0 4 * * *`) pruning `usage_events` + `daily_active` older
-than ~18 months and `errors` older than ~90 days. `installs` and `counters` are never pruned
+than ~18 months and `errors` older than ~90 days. Altar's `usage_events` go after 90 days, in batches
+of 500 and at most 20,000 rows a run. `installs` and `counters` are never pruned
 (the lifetime comps total lives in `counters`).
 
 ## Local development

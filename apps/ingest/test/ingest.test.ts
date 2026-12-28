@@ -2,7 +2,7 @@
 // migration SQL and the Worker's INSERTs are checked together.
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 
@@ -17,7 +17,10 @@ function d1(db: DatabaseSync) {
     const stmt = {
       args: [] as unknown[],
       bind: (...args: unknown[]) => ((stmt.args = args), stmt),
-      run: async () => db.prepare(sql).run(...(stmt.args as never[])),
+      run: async () => {
+        const { changes } = db.prepare(sql).run(...(stmt.args as never[]));
+        return { meta: { changes } };
+      },
     };
     return stmt;
   };
@@ -189,5 +192,77 @@ describe("POST /e never stores the artist's paths, names or messages", () => {
     expect(rows("SELECT name, message, stack FROM errors")).toEqual([
       { name: "TypeError", message: "TIMEOUT App-Bh5kVfpk.cjs:12:34", stack: "at App-Bh5kVfpk.cjs:12:34" },
     ]);
+  });
+});
+
+describe("daily retention", () => {
+  const DAY_MS = 86_400_000;
+  const NOW = Date.UTC(2026, 11, 28, 4);
+
+  beforeEach(() => void vi.useFakeTimers({ now: NOW }));
+  afterEach(() => void vi.useRealTimers());
+
+  const usage = (brand: string, receivedAt: number, event = "tool_used") =>
+    sqlite
+      .prepare("INSERT INTO usage_events (receivedAt, brand, event, installId) VALUES (?, ?, ?, ?)")
+      .run(receivedAt, brand, event, UUID);
+
+  async function runCron() {
+    const waits: Promise<unknown>[] = [];
+    await worker.scheduled(
+      {} as ScheduledController,
+      { DB: d1(sqlite), TELEMETRY_ENABLED: "true" },
+      { waitUntil: (p: Promise<unknown>) => waits.push(p) } as unknown as ExecutionContext,
+    );
+    await Promise.all(waits);
+  }
+
+  it("deletes Altar usage events older than 90 days and keeps the exact boundary", async () => {
+    const cutoff = NOW - 90 * DAY_MS;
+    usage("altar", cutoff - 1);
+    usage("altar", cutoff - 400 * DAY_MS, "fetch");
+    usage("altar", cutoff);
+    usage("altar", NOW);
+    await runCron();
+    expect(rows("SELECT receivedAt FROM usage_events ORDER BY receivedAt")).toEqual([
+      { receivedAt: cutoff },
+      { receivedAt: NOW },
+    ]);
+  });
+
+  it("leaves other products and Altar's other tables on their own rules", async () => {
+    const old = NOW - 100 * DAY_MS;
+    const oldDay = new Date(old).toISOString().slice(0, 10);
+    for (const brand of ["ae", "binance", "fff"]) {
+      usage(brand, old);
+      usage(brand, NOW - 551 * DAY_MS);
+    }
+    usage("altar", old);
+    sqlite.exec(`INSERT INTO installs (installId, firstSeen, lastSeen, brand) VALUES ('${UUID}', ${old}, ${old}, 'altar')`);
+    sqlite.exec(`INSERT INTO daily_active (installId, day, brand) VALUES ('${UUID}', '${oldDay}', 'altar')`);
+    sqlite.exec("INSERT INTO counters (brand, comps_total, runs_total) VALUES ('altar', 7, 3)");
+    for (const age of [100, 89]) {
+      sqlite.exec(`INSERT INTO errors (installId, receivedAt, brand, name, message) VALUES ('${UUID}', ${NOW - age * DAY_MS}, 'altar', 'E', 'm')`);
+    }
+    await runCron();
+    expect(rows("SELECT brand, receivedAt FROM usage_events ORDER BY brand")).toEqual(
+      ["ae", "binance", "fff"].map((brand) => ({ brand, receivedAt: old })),
+    );
+    expect(rows("SELECT installId FROM installs")).toHaveLength(1);
+    expect(rows("SELECT day FROM daily_active")).toEqual([{ day: oldDay }]);
+    expect(rows("SELECT comps_total FROM counters WHERE brand = 'altar'")).toEqual([{ comps_total: 7 }]);
+    expect(rows("SELECT receivedAt FROM errors")).toEqual([{ receivedAt: NOW - 89 * DAY_MS }]);
+  });
+
+  it("works in batches, stops at the daily limit and finishes the next day", async () => {
+    sqlite.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20600)
+      INSERT INTO usage_events (receivedAt, brand, event, installId)
+      SELECT ${NOW - 100 * DAY_MS} - i, 'altar', 'tool_used', '${UUID}' FROM n`);
+    await runCron();
+    expect(rows("SELECT count(*) c, min(receivedAt) oldest FROM usage_events")).toEqual([
+      { c: 600, oldest: NOW - 100 * DAY_MS - 600 },
+    ]);
+    await runCron();
+    expect(rows("SELECT count(*) c FROM usage_events")).toEqual([{ c: 0 }]);
   });
 });

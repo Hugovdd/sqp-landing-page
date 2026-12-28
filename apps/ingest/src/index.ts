@@ -297,4 +297,23 @@ async function prune(db: D1Database): Promise<void> {
     db.prepare(`DELETE FROM errors WHERE receivedAt < ?`).bind(cut90d),
   ]);
   // installs and counters are never pruned.
+  await pruneAltarUsage(db, cut90d);
+}
+
+const PRUNE_BATCH = 500;
+const PRUNE_MAX_BATCHES = 40; // per daily run; a larger backlog continues the next day
+
+// Altar's usage events are kept for 90 days, other products' for ~18 months (above).
+async function pruneAltarUsage(db: D1Database, cutoff: number): Promise<void> {
+  for (let i = 0; i < PRUNE_MAX_BATCHES; i++) {
+    const { meta } = await db
+      .prepare(
+        `DELETE FROM usage_events WHERE id IN (
+           SELECT id FROM usage_events WHERE brand = 'altar' AND receivedAt < ?
+            ORDER BY receivedAt LIMIT ?)`,
+      )
+      .bind(cutoff, PRUNE_BATCH)
+      .run();
+    if (meta.changes === 0) return;
+  }
 }
